@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Environment variables & secrets
+.env
+.env.*
+
+# Dataset & tokenized binaries (keep directory structure via .gitkeep)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/tokenizer/*
+!data/tokenizer/.gitkeep
+
+# Training artifacts & logs
+checkpoints/*
+!checkpoints/.gitkeep
+logs/*
+!logs/.gitkeep
+wandb/
+
+# Generated report artifacts (keep documentation & templates)
+reports/*.csv
+reports/*.json
+reports/figures/*.png
+reports/figures/*.jpg
+!reports/.gitkeep
+!reports/figures/.gitkeep
+
+# Testing & caches
+.pytest_cache/
+.coverage
+htmlcov/

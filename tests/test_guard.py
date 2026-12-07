@@ -1,0 +1,78 @@
+"""Tests for Python-only domain guard, AST syntax validation, and safe execution."""
+
+from __future__ import annotations
+
+from src.guard import (
+    evaluate_prompt,
+    run_python_snippet,
+    validate_python_syntax,
+)
+
+
+def test_guard_accepts_python_code_and_qa() -> None:
+    code_prompts = [
+        "Write a Python function to add two numbers.",
+        "Generate the code for adding two numbers.",
+        "Write a function to check if a number is prime.",
+        "def add(a, b):\n    return a + b",
+    ]
+    for prompt in code_prompts:
+        res = evaluate_prompt(prompt)
+        assert res.allowed is True, f"Expected allowed for: {prompt}"
+        assert res.intent == "python_code"
+
+    qa_prompts = [
+        "What is the difference between a list and a tuple in Python?",
+        "Explain decorators in Python.",
+        "How do I fix a KeyError in Python?",
+        "What does if __name__ == '__main__': do?",
+    ]
+    for prompt in qa_prompts:
+        res = evaluate_prompt(prompt)
+        assert res.allowed is True, f"Expected allowed for: {prompt}"
+        assert res.intent == "python_qa"
+
+
+def test_guard_rejects_stories_other_languages_and_off_topic() -> None:
+    blocked_prompts = [
+        "",
+        "Once upon a time there was a little cat.",
+        "Write a story about a brave knight.",
+        "Tell me a bedtime story.",
+        "Write a poem about the rain.",
+        "Write a Java program to add two numbers.",
+        "Generate C++ code to sort an array.",
+        "Create an HTML and CSS webpage.",
+        "What is the capital of France?",
+        "Tell me about the Burmese python snake habitat.",
+    ]
+    for prompt in blocked_prompts:
+        res = evaluate_prompt(prompt)
+        assert res.allowed is False, f"Expected refusal for: {prompt}"
+        assert res.intent == "off_topic"
+        assert res.refusal_message is not None
+
+
+def test_guard_allows_python_comparison_or_conversion() -> None:
+    res = evaluate_prompt("What is the difference between Python and Java?")
+    assert res.allowed is True
+    assert res.intent == "python_qa"
+
+
+def test_validate_python_syntax_and_safe_runner() -> None:
+    valid_snippet = "```python\ndef add(a, b):\n    return a + b\nprint(add(2, 3))\n```"
+    ok, err = validate_python_syntax(valid_snippet)
+    assert ok is True
+    assert err is None
+
+    bad_ok, bad_err = validate_python_syntax("def broken(:\n  pass")
+    assert bad_ok is False
+    assert bad_err is not None
+
+    out = run_python_snippet(valid_snippet)
+    assert out["ok"] is True
+    assert str(out["stdout"]).strip() == "5"
+
+    unsafe = run_python_snippet("import os\nprint(os.listdir('.'))")
+    assert unsafe["ok"] is False
+    assert "Blocked unsafe module import" in str(unsafe["stderr"])

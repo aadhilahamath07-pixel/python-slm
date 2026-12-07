@@ -1,0 +1,20 @@
+# TinySLM: CPU-Only Dependencies (Windows 64-bit, 8 GB RAM)
+# Install CPU-only PyTorch FIRST to avoid downloading large CUDA packages:
+#   pip install torch>=2.2.0 --index-url https://download.pytorch.org/whl/cpu
+# Then install the remaining dependencies:
+#   pip install -r requirements.txt
+
+torch>=2.2.0
+numpy>=1.26.0
+datasets>=2.18.0
+tokenizers>=0.19.0
+pandas>=2.2.0
+matplotlib>=3.8.0
+tqdm>=4.66.0
+streamlit>=1.32.0
+pyyaml>=6.0.1
+psutil>=5.9.0
+pytest>=8.0.0
+
+# Optional experiment tracking (disabled by default in config):
+# wandb>=0.16.0
