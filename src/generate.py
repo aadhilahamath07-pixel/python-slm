@@ -191,10 +191,22 @@ def parse_args() -> argparse.Namespace:
         description="Generate Python code or answer Python questions using PySLM."
     )
     parser.add_argument(
+        "--backend",
+        choices=["pretrained", "qwen", "pygpt"],
+        default=None,
+        help="Model backend: 'pretrained'/'qwen' (SmolLM2/Qwen2.5-Coder, default) or 'pygpt' (2.25M).",
+    )
+    parser.add_argument(
+        "--model-id",
+        type=str,
+        default="HuggingFaceTB/SmolLM2-360M-Instruct",
+        help="Hugging Face model ID when using pretrained/qwen backend.",
+    )
+    parser.add_argument(
         "--checkpoint",
         type=str,
         default=None,
-        help="Path to .pt checkpoint (defaults to best available checkpoint).",
+        help="Path to PyGPT .pt checkpoint (implies --backend pygpt unless --backend is set).",
     )
     parser.add_argument(
         "--prompt",
@@ -215,7 +227,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--pure-slm",
         action="store_true",
-        help="Disable retrieval fallback and show raw PyGPT output only.",
+        help="For PyGPT backend: disable retrieval fallback and show raw PyGPT output only.",
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     return parser.parse_args()
@@ -223,16 +235,44 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    ckpt = Path(args.checkpoint) if args.checkpoint else find_default_checkpoint()
-    if ckpt is None or not ckpt.exists():
-        raise FileNotFoundError(
-            "No trained checkpoint found. Run `python -m src.train` first or pass --checkpoint."
+    backend = args.backend or ("pygpt" if args.checkpoint else "pretrained")
+
+    if backend in {"pretrained", "qwen"}:
+        from src.qwen_backend import QwenPythonGenerator
+
+        generator = QwenPythonGenerator(model_id=args.model_id)
+        default_prompt = "Write a Python function to add two numbers."
+    else:
+        ckpt = Path(args.checkpoint) if args.checkpoint else find_default_checkpoint()
+        if ckpt is None or not ckpt.exists():
+            raise FileNotFoundError(
+                "No PyGPT checkpoint found. Run `python -m src.train` first or pass --checkpoint."
+            )
+        generator = PySLMGenerator.from_checkpoint(ckpt)
+        default_prompt = generator.cfg.generation.prompt
+
+    def _run_one(prompt_text: str):
+        if backend in {"pretrained", "qwen"}:
+            return generator.generate_response(
+                prompt_text,
+                max_new_tokens=args.max_new_tokens or 240,
+                temperature=0.2 if args.temperature is None else args.temperature,
+                top_k=40 if args.top_k is None else args.top_k,
+                top_p=0.9 if args.top_p is None else args.top_p,
+                seed=args.seed,
+            )
+        return generator.generate_response(
+            prompt_text,
+            max_new_tokens=args.max_new_tokens,
+            temperature=args.temperature,
+            top_k=args.top_k,
+            top_p=args.top_p,
+            grounding="none" if args.pure_slm else "fallback",
+            seed=args.seed,
         )
 
-    generator = PySLMGenerator.from_checkpoint(ckpt)
-
     if args.chat:
-        print("PySLM Interactive Python Assistant (type 'exit' to quit)")
+        print(f"PySLM Interactive Python Assistant [{backend}] (type 'exit' to quit)")
         while True:
             try:
                 user_prompt = input("\nYou> ").strip()
@@ -241,33 +281,18 @@ def main() -> None:
                 break
             if not user_prompt or user_prompt.lower() in {"exit", "quit"}:
                 break
-            res = generator.generate_response(
-                user_prompt,
-                max_new_tokens=args.max_new_tokens,
-                temperature=args.temperature,
-                top_k=args.top_k,
-                top_p=args.top_p,
-                grounding="none" if args.pure_slm else "fallback",
-                seed=args.seed,
-            )
-            tag = "REFUSED" if not res.allowed else res.intent.upper()
+            res = _run_one(user_prompt)
+            tag = "REFUSED" if not res.allowed else f"{res.intent.upper()} | {res.source}"
             print(f"\nPySLM [{tag}]>\n{res.response}")
         return
 
-    prompt = args.prompt or generator.cfg.generation.prompt
-    res = generator.generate_response(
-        prompt,
-        max_new_tokens=args.max_new_tokens,
-        temperature=args.temperature,
-        top_k=args.top_k,
-        top_p=args.top_p,
-        grounding="none" if args.pure_slm else "fallback",
-        seed=args.seed,
-    )
+    prompt = args.prompt or default_prompt
+    res = _run_one(prompt)
     if args.json:
         print(
             json.dumps(
                 {
+                    "backend": backend,
                     "prompt": res.prompt,
                     "allowed": res.allowed,
                     "intent": res.intent,
@@ -276,7 +301,7 @@ def main() -> None:
                     "syntax_valid": res.syntax_valid,
                     "syntax_error": res.syntax_error,
                     "response": res.response,
-                    "raw_pygpt_response": res.raw_pygpt_response,
+                    "raw_pygpt_response": getattr(res, "raw_pygpt_response", None),
                 },
                 indent=2,
             )

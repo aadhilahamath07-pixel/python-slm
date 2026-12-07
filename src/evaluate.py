@@ -284,9 +284,64 @@ def evaluate_checkpoint(checkpoint_path: Path) -> dict[str, Any]:
     return summary
 
 
+def evaluate_qwen_benchmark(
+    model_id: str = "HuggingFaceTB/SmolLM2-360M-Instruct",
+) -> dict[str, Any]:
+    """Benchmark pretrained SLM (SmolLM2/Qwen2.5-Coder) on Python code & novel prompts."""
+    from src.qwen_backend import QwenPythonGenerator
+
+    qwen = QwenPythonGenerator(model_id=model_id)
+    qwen.load()
+
+    prompts = list(CODE_BENCHMARK_PROMPTS) + [
+        "Write a Python function that takes a list of dicts with 'name' and 'score' and returns names with score >= 80 sorted alphabetically.",
+        "What is the difference between a list and a tuple in Python?",
+    ]
+    results: list[dict[str, Any]] = []
+    valid_code = 0
+    code_total = 0
+    latencies: list[float] = []
+
+    for p in prompts:
+        res = qwen.generate_response(p, max_new_tokens=200, temperature=0.0, seed=42)
+        latencies.append(res.latency_s)
+        if res.intent == "python_code":
+            code_total += 1
+            if res.syntax_valid:
+                valid_code += 1
+        results.append(
+            {
+                "prompt": p,
+                "intent": res.intent,
+                "latency_s": res.latency_s,
+                "syntax_valid": res.syntax_valid,
+                "response_preview": res.response[:260],
+            }
+        )
+
+    return {
+        "model_id": model_id,
+        "code_syntax_valid": valid_code,
+        "code_total": code_total,
+        "code_syntax_rate": round(valid_code / max(1, code_total), 4),
+        "avg_latency_s": round(sum(latencies) / max(1, len(latencies)), 2),
+        "samples": results,
+    }
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate a trained PySLM checkpoint.")
     parser.add_argument("--checkpoint", type=str, default=None, help="Path to .pt checkpoint.")
+    parser.add_argument(
+        "--include-qwen",
+        action="store_true",
+        help="Also benchmark Qwen2.5-Coder-0.5B-Instruct on CPU.",
+    )
+    parser.add_argument(
+        "--qwen-model-id",
+        type=str,
+        default="HuggingFaceTB/SmolLM2-360M-Instruct",
+    )
     return parser.parse_args()
 
 
@@ -298,6 +353,10 @@ def main() -> None:
             "No checkpoint found. Run `python -m src.train` first or pass --checkpoint."
         )
     summary = evaluate_checkpoint(ckpt)
+    if args.include_qwen:
+        summary["qwen_benchmark"] = evaluate_qwen_benchmark(args.qwen_model_id)
+        summary_path = Path("reports") / "eval_summary.json"
+        summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
 
 

@@ -15,7 +15,11 @@ import streamlit as st
 from src.config import resolve_project_root
 from src.generate import PySLMGenerator, find_default_checkpoint
 from src.guard import run_python_snippet
-
+from src.qwen_backend import (
+    AVAILABLE_PRETRAINED_MODELS,
+    DEFAULT_QWEN_MODEL_ID,
+    QwenPythonGenerator,
+)
 
 st.set_page_config(
     page_title="PySLM - Python-Only Small Language Model",
@@ -25,9 +29,17 @@ st.set_page_config(
 
 
 @st.cache_resource
-def load_generator(checkpoint_path: str) -> PySLMGenerator:
-    """Load and cache PySLMGenerator in Streamlit session."""
+def load_pygpt_generator(checkpoint_path: str) -> PySLMGenerator:
+    """Load and cache from-scratch PyGPT checkpoint."""
     return PySLMGenerator.from_checkpoint(checkpoint_path)
+
+
+@st.cache_resource
+def load_qwen_generator(model_id: str) -> QwenPythonGenerator:
+    """Load and cache pretrained Qwen2.5-Coder Python-only generator."""
+    gen = QwenPythonGenerator(model_id=model_id)
+    gen.load()
+    return gen
 
 
 def _discover_checkpoints() -> list[Path]:
@@ -40,8 +52,9 @@ def _discover_checkpoints() -> list[Path]:
 def main() -> None:
     st.title("🐍 PySLM: Python-Only Small Language Model")
     st.caption(
-        "From-scratch CPU-trained Transformer for **Python code generation** and "
-        "**Python programming Q&A** only. Story generation and non-Python topics are refused."
+        "Python-only SLM assistant powered by **Pretrained Instruct SLMs (`SmolLM2-360M` / `Qwen2.5-Coder`)** "
+        "for full prompt understanding, plus the **From-Scratch PyGPT (2.25M)** baseline. "
+        "Story generation and non-Python topics are strictly refused."
     )
 
     checkpoints = _discover_checkpoints()
@@ -50,41 +63,73 @@ def main() -> None:
     )
 
     with st.sidebar:
-        st.header("Model & Generation Settings")
-        if not checkpoints:
-            st.error(
-                "No trained checkpoints found in `checkpoints/`. "
-                "Run `python -m src.data`, `python -m src.tokenizer`, and `python -m src.train` first."
+        st.header("Model Backend")
+        backend_label = st.radio(
+            "Choose SLM Engine",
+            [
+                "Pretrained SLM (SmolLM2 / Qwen)",
+                "PyGPT (From-Scratch 2.25M)",
+            ],
+            index=0,
+            help=(
+                "Pretrained SLMs understand arbitrary Python prompts and multi-turn follow-ups. "
+                "PyGPT is the lightweight 2.25M from-scratch CPU model."
+            ),
+        )
+        use_qwen = backend_label.startswith("Pretrained")
+
+        selected_qwen_id = DEFAULT_QWEN_MODEL_ID
+        selected_ckpt: Optional[str] = None
+        use_grounding = True
+
+        if use_qwen:
+            selected_qwen_id = st.selectbox(
+                "Pretrained Model",
+                AVAILABLE_PRETRAINED_MODELS,
+                index=0,
             )
-            st.stop()
+            default_max_tokens = 240
+            default_temp = 0.2
+        else:
+            if not checkpoints:
+                st.error(
+                    "No PyGPT checkpoints found in `checkpoints/`. "
+                    "Switch to Qwen2.5-Coder or train PyGPT first."
+                )
+                st.stop()
+            ckpt_options = [str(p) for p in checkpoints]
+            default_idx = (
+                ckpt_options.index(str(default_ckpt))
+                if default_ckpt and str(default_ckpt) in ckpt_options
+                else 0
+            )
+            selected_ckpt = st.selectbox("PyGPT Checkpoint", ckpt_options, index=default_idx)
+            use_grounding = st.checkbox(
+                "Verify & Ground with Python Reference",
+                value=True,
+                help="Falls back to the curated Python corpus if raw PyGPT drifts or fails syntax check.",
+            )
+            default_max_tokens = 160
+            default_temp = 0.25
 
-        ckpt_options = [str(p) for p in checkpoints]
-        default_idx = (
-            ckpt_options.index(str(default_ckpt))
-            if default_ckpt and str(default_ckpt) in ckpt_options
-            else 0
-        )
-        selected_ckpt = st.selectbox("Checkpoint", ckpt_options, index=default_idx)
-
-        temperature = st.slider("Temperature", 0.0, 1.2, 0.25, 0.05)
-        top_k = st.slider("Top-K", 1, 100, 30, 1)
+        st.header("Generation Settings")
+        temperature = st.slider("Temperature", 0.0, 1.2, default_temp, 0.05)
+        top_k = st.slider("Top-K", 1, 100, 40, 1)
         top_p = st.slider("Top-P (Nucleus)", 0.1, 1.0, 0.9, 0.05)
-        max_new_tokens = st.slider("Max New Tokens", 32, 300, 160, 8)
+        max_new_tokens = st.slider("Max New Tokens", 32, 400, default_max_tokens, 8)
         enforce_python_only = st.checkbox("Enforce Python-Only Guard", value=True)
-        use_grounding = st.checkbox(
-            "Verify & Ground with Python Reference",
-            value=True,
-            help="When checked, falls back to the verified Python corpus if raw PyGPT drifts or fails syntax check.",
-        )
+
+        if st.button("Clear Chat", use_container_width=True):
+            st.session_state["messages"] = []
+            st.rerun()
 
         st.divider()
         st.subheader("Quick Test Prompts")
         sample_prompts = [
             "Generate a code for adding two numbers.",
-            "Write a Python function to add two numbers.",
-            "Write a Python function to check if a number is prime.",
+            "Write a Python function to count word frequency in a sentence and return the top 3 words.",
             "What is the difference between a list and a tuple in Python?",
-            "Explain decorators in Python.",
+            "Explain decorators in Python with an example.",
             "Write a story about a brave dragon.",
             "Write a Java program to add two numbers.",
         ]
@@ -92,13 +137,17 @@ def main() -> None:
             if st.button(sp, key=f"sample_{idx}", use_container_width=True):
                 st.session_state["pending_prompt"] = sp
 
-    generator = load_generator(selected_ckpt)
-    with st.sidebar:
-        st.caption(
-            f"Loaded `{generator.cfg.experiment_name}` | "
-            f"Params: {generator.model.count_parameters():,} | "
-            f"Tokenizer: `{generator.cfg.tokenizer.mode}`"
-        )
+    if use_qwen:
+        with st.sidebar:
+            st.caption(f"Engine: `{selected_qwen_id}` (CPU bfloat16, Python-only guard)")
+    else:
+        assert selected_ckpt is not None
+        pygpt_gen = load_pygpt_generator(selected_ckpt)
+        with st.sidebar:
+            st.caption(
+                f"Engine: `{pygpt_gen.cfg.experiment_name}` | "
+                f"Params: {pygpt_gen.model.count_parameters():,}"
+            )
 
     if "messages" not in st.session_state:
         st.session_state["messages"] = []
@@ -111,11 +160,15 @@ def main() -> None:
                     if not msg.get("allowed", True)
                     else ("🐍 Python Code" if msg.get("intent") == "python_code" else "📘 Python Q&A")
                 )
-                src_label = (
-                    " · PyGPT SLM"
-                    if msg.get("source") == "pygpt"
-                    else (" · Reference Grounded" if msg.get("source") == "reference_fallback" else "")
-                )
+                src = msg.get("source", "")
+                if src == "qwen":
+                    src_label = f" · Pretrained SLM ({msg.get('latency_s', 0)}s)"
+                elif src == "pygpt":
+                    src_label = " · PyGPT SLM"
+                elif src == "reference_fallback":
+                    src_label = " · Reference Grounded"
+                else:
+                    src_label = ""
                 st.caption(f"**{badge}{src_label}** — {msg.get('guard_reason', '')}")
             st.markdown(msg["content"])
             if msg.get("source") == "reference_fallback" and msg.get("raw_pygpt_response"):
@@ -134,21 +187,42 @@ def main() -> None:
                     else:
                         st.error(str(run_out["stderr"]))
 
-    user_prompt = st.chat_input("Ask a Python question or request Python code...")
+    user_prompt = st.chat_input("Ask any Python question or request any Python code...")
     if "pending_prompt" in st.session_state:
         user_prompt = st.session_state.pop("pending_prompt")
 
     if user_prompt:
+        history_turns = [
+            {"role": m["role"], "content": m["content"]}
+            for m in st.session_state["messages"]
+            if m.get("allowed", True)
+        ]
         st.session_state["messages"].append({"role": "user", "content": user_prompt})
-        res = generator.generate_response(
-            user_prompt,
-            max_new_tokens=max_new_tokens,
-            temperature=temperature,
-            top_k=top_k,
-            top_p=top_p,
-            enforce_python_only=enforce_python_only,
-            grounding="fallback" if use_grounding else "none",
-        )
+        if use_qwen:
+            with st.spinner(f"Loading/generating with {selected_qwen_id} on CPU..."):
+                qwen_gen = load_qwen_generator(selected_qwen_id)
+                res = qwen_gen.generate_response(
+                    user_prompt,
+                    max_new_tokens=max_new_tokens,
+                    temperature=temperature,
+                    top_k=top_k,
+                    top_p=top_p,
+                    enforce_python_only=enforce_python_only,
+                    history=history_turns,
+                )
+        else:
+            assert selected_ckpt is not None
+            pygpt_gen = load_pygpt_generator(selected_ckpt)
+            res = pygpt_gen.generate_response(
+                user_prompt,
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_k=top_k,
+                top_p=top_p,
+                enforce_python_only=enforce_python_only,
+                grounding="fallback" if use_grounding else "none",
+            )
+
         st.session_state["messages"].append(
             {
                 "role": "assistant",
@@ -156,7 +230,8 @@ def main() -> None:
                 "allowed": res.allowed,
                 "intent": res.intent,
                 "source": res.source,
-                "raw_pygpt_response": res.raw_pygpt_response,
+                "latency_s": getattr(res, "latency_s", None),
+                "raw_pygpt_response": getattr(res, "raw_pygpt_response", None),
                 "guard_reason": res.guard_reason,
                 "syntax_valid": res.syntax_valid,
                 "syntax_error": res.syntax_error,

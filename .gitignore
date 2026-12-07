@@ -33,6 +33,8 @@ data/tokenizer/*
 # Training artifacts & logs
 checkpoints/*
 !checkpoints/.gitkeep
+models/*
+!models/.gitkeep
 logs/*
 !logs/.gitkeep
 wandb/

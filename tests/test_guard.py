@@ -117,3 +117,23 @@ def test_retriever_and_reliability_check() -> None:
         )
         is False
     )
+
+
+def test_qwen_backend_guard_and_messages() -> None:
+    from src.qwen_backend import PYTHON_ONLY_SYSTEM_PROMPT, QwenPythonGenerator
+
+    qwen = QwenPythonGenerator()
+    # Guard must refuse non-Python prompts immediately without loading weights
+    refusal = qwen.generate_response("Write a story about a magic dragon.")
+    assert refusal.allowed is False
+    assert refusal.intent == "off_topic"
+    assert refusal.source == "guard"
+    assert qwen.is_loaded() is False
+
+    msgs = qwen._build_messages(
+        "Now add type hints",
+        history=[{"role": "user", "content": "Write add(a, b)"}, {"role": "assistant", "content": "def add(a, b): return a + b"}],
+    )
+    assert msgs[0]["role"] == "system"
+    assert msgs[0]["content"] == PYTHON_ONLY_SYSTEM_PROMPT
+    assert msgs[-1] == {"role": "user", "content": "Now add type hints"}
