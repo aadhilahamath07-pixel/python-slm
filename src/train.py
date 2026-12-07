@@ -31,8 +31,41 @@ def get_batch(
     batch_size: int,
     block_size: int,
     rng: torch.Generator,
+    offsets: Optional[np.ndarray] = None,
+    pad_id: int = 0,
 ) -> tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
-    """Sample a random batch of contiguous sequences from memory-mapped tokens."""
+    """Sample an example-aligned padded batch (preferred) or random token windows."""
+    if offsets is not None and len(offsets) > 0:
+        chosen = torch.randint(0, len(offsets), (batch_size,), generator=rng).tolist()
+        seqs_x: list[np.ndarray] = []
+        seqs_y: list[np.ndarray] = []
+        seqs_m: list[np.ndarray] = []
+        max_len = 1
+
+        for idx in chosen:
+            start, length = int(offsets[idx, 0]), int(offsets[idx, 1])
+            cap = min(length, block_size + 1)
+            if cap < 2:
+                continue
+            seg = tokens[start : start + cap].astype(np.int64)
+            seqs_x.append(seg[:-1])
+            seqs_y.append(seg[1:])
+            if masks is not None:
+                seqs_m.append(masks[start + 1 : start + cap].astype(np.uint8))
+            else:
+                seqs_m.append(np.ones(cap - 1, dtype=np.uint8))
+            max_len = max(max_len, cap - 1)
+
+        x = torch.full((len(seqs_x), max_len), pad_id, dtype=torch.long)
+        y = torch.full((len(seqs_y), max_len), pad_id, dtype=torch.long)
+        m = torch.zeros((len(seqs_x), max_len), dtype=torch.uint8)
+        for row_i, (sx, sy, sm) in enumerate(zip(seqs_x, seqs_y, seqs_m)):
+            L = len(sx)
+            x[row_i, :L] = torch.from_numpy(sx)
+            y[row_i, :L] = torch.from_numpy(sy)
+            m[row_i, :L] = torch.from_numpy(sm)
+        return x, y, m
+
     max_start = len(tokens) - block_size - 1
     if max_start <= 0:
         raise ValueError(
@@ -75,6 +108,8 @@ def estimate_split_loss(
     block_size: int,
     eval_batches: int,
     seed: int = 1234,
+    offsets: Optional[np.ndarray] = None,
+    pad_id: int = 0,
 ) -> float:
     """Evaluate average cross-entropy loss across eval_batches."""
     was_training = model.training
@@ -83,7 +118,15 @@ def estimate_split_loss(
     losses: list[float] = []
     try:
         for _ in range(eval_batches):
-            x, y, m = get_batch(tokens, masks, batch_size, block_size, rng)
+            x, y, m = get_batch(
+                tokens,
+                masks,
+                batch_size,
+                block_size,
+                rng,
+                offsets=offsets,
+                pad_id=pad_id,
+            )
             _, loss = model(x, targets=y, loss_mask=m)
             if loss is not None:
                 losses.append(float(loss.item()))
@@ -151,6 +194,16 @@ def train_model(cfg: ProjectConfig, resume_path: Optional[Path] = None) -> dict[
 
     train_tokens = np.memmap(tok_dir / "train.bin", dtype=np.uint16, mode="r")
     val_tokens = np.memmap(tok_dir / "val.bin", dtype=np.uint16, mode="r")
+    train_offsets = (
+        np.load(tok_dir / "train_offsets.npy")
+        if (tok_dir / "train_offsets.npy").exists()
+        else None
+    )
+    val_offsets = (
+        np.load(tok_dir / "val_offsets.npy")
+        if (tok_dir / "val_offsets.npy").exists()
+        else None
+    )
     train_masks = (
         np.memmap(tok_dir / "train_mask.bin", dtype=np.uint8, mode="r")
         if cfg.train.mask_prompt_loss and (tok_dir / "train_mask.bin").exists()
@@ -212,6 +265,8 @@ def train_model(cfg: ProjectConfig, resume_path: Optional[Path] = None) -> dict[
                 cfg.train.batch_size,
                 cfg.model.block_size,
                 rng,
+                offsets=train_offsets,
+                pad_id=tokenizer.pad_id,
             )
             _, loss = model(x, targets=y, loss_mask=m)
             assert loss is not None
@@ -246,6 +301,8 @@ def train_model(cfg: ProjectConfig, resume_path: Optional[Path] = None) -> dict[
                 cfg.train.batch_size,
                 cfg.model.block_size,
                 cfg.train.eval_batches,
+                offsets=val_offsets,
+                pad_id=tokenizer.pad_id,
             )
             val_ppl = math.exp(min(20.0, val_loss))
             eval_entry = {

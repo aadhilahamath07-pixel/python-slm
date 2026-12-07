@@ -6,7 +6,7 @@ import argparse
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import torch
 
@@ -20,6 +20,7 @@ from src.guard import (
     validate_python_syntax,
 )
 from src.model import PyGPT
+from src.retriever import PythonCorpusRetriever, is_slm_output_reliable
 from src.tokenizer import BaseTokenizer, load_tokenizer
 
 
@@ -32,6 +33,8 @@ class GenerationResult:
     allowed: bool
     intent: IntentType
     guard_reason: str
+    source: Literal["guard", "pygpt", "reference_fallback"] = "pygpt"
+    raw_pygpt_response: Optional[str] = None
     syntax_valid: Optional[bool] = None
     syntax_error: Optional[str] = None
     extracted_code: Optional[str] = None
@@ -66,6 +69,7 @@ class PySLMGenerator:
         self.cfg = cfg
         self.model.eval()
         torch.set_num_threads(cfg.train.num_threads)
+        self._retriever = PythonCorpusRetriever()
 
         self._stop_ids: set[int] = {self.tokenizer.eos_id}
         prompt_tid = self.tokenizer.token_to_id(PROMPT_TOKEN)
@@ -104,6 +108,7 @@ class PySLMGenerator:
         top_p: Optional[float] = None,
         repetition_penalty: Optional[float] = None,
         enforce_python_only: Optional[bool] = None,
+        grounding: Literal["none", "fallback"] = "fallback",
         seed: Optional[int] = None,
     ) -> GenerationResult:
         """Generate a Python code/Q&A response or refuse non-Python requests."""
@@ -120,6 +125,7 @@ class PySLMGenerator:
                 allowed=False,
                 intent="off_topic",
                 guard_reason=guard.reason,
+                source="guard",
             )
 
         if seed is not None:
@@ -151,19 +157,29 @@ class PySLMGenerator:
         raw_text = self.tokenizer.decode(new_ids, skip_special_tokens=False)
         cleaned = self._clean_decoded(raw_text)
 
+        final_text = cleaned
+        source: Literal["guard", "pygpt", "reference_fallback"] = "pygpt"
+        if grounding == "fallback" and not is_slm_output_reliable(prompt, cleaned, guard.intent):
+            match = self._retriever.search(prompt, preferred_category=guard.intent)
+            if match is not None:
+                final_text = match.response
+                source = "reference_fallback"
+
         syntax_valid: Optional[bool] = None
         syntax_error: Optional[str] = None
         extracted: Optional[str] = None
-        if guard.intent == "python_code" or "```" in cleaned:
-            extracted = extract_python_code(cleaned)
-            syntax_valid, syntax_error = validate_python_syntax(cleaned)
+        if guard.intent == "python_code" or "```" in final_text:
+            extracted = extract_python_code(final_text)
+            syntax_valid, syntax_error = validate_python_syntax(final_text)
 
         return GenerationResult(
             prompt=prompt,
-            response=cleaned,
+            response=final_text,
             allowed=True,
             intent=guard.intent,
             guard_reason=guard.reason,
+            source=source,
+            raw_pygpt_response=cleaned,
             syntax_valid=syntax_valid,
             syntax_error=syntax_error,
             extracted_code=extracted,
@@ -196,6 +212,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--top-k", type=int, default=None)
     parser.add_argument("--top-p", type=float, default=None)
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument(
+        "--pure-slm",
+        action="store_true",
+        help="Disable retrieval fallback and show raw PyGPT output only.",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     return parser.parse_args()
 
@@ -226,6 +247,7 @@ def main() -> None:
                 temperature=args.temperature,
                 top_k=args.top_k,
                 top_p=args.top_p,
+                grounding="none" if args.pure_slm else "fallback",
                 seed=args.seed,
             )
             tag = "REFUSED" if not res.allowed else res.intent.upper()
@@ -239,6 +261,7 @@ def main() -> None:
         temperature=args.temperature,
         top_k=args.top_k,
         top_p=args.top_p,
+        grounding="none" if args.pure_slm else "fallback",
         seed=args.seed,
     )
     if args.json:
@@ -248,16 +271,18 @@ def main() -> None:
                     "prompt": res.prompt,
                     "allowed": res.allowed,
                     "intent": res.intent,
+                    "source": res.source,
                     "guard_reason": res.guard_reason,
                     "syntax_valid": res.syntax_valid,
                     "syntax_error": res.syntax_error,
                     "response": res.response,
+                    "raw_pygpt_response": res.raw_pygpt_response,
                 },
                 indent=2,
             )
         )
     else:
-        print(f"[{res.intent}] {res.guard_reason}")
+        print(f"[{res.intent} | {res.source}] {res.guard_reason}")
         print(res.response)
 
 

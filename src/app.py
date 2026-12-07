@@ -71,10 +71,16 @@ def main() -> None:
         top_p = st.slider("Top-P (Nucleus)", 0.1, 1.0, 0.9, 0.05)
         max_new_tokens = st.slider("Max New Tokens", 32, 300, 160, 8)
         enforce_python_only = st.checkbox("Enforce Python-Only Guard", value=True)
+        use_grounding = st.checkbox(
+            "Verify & Ground with Python Reference",
+            value=True,
+            help="When checked, falls back to the verified Python corpus if raw PyGPT drifts or fails syntax check.",
+        )
 
         st.divider()
         st.subheader("Quick Test Prompts")
         sample_prompts = [
+            "Generate a code for adding two numbers.",
             "Write a Python function to add two numbers.",
             "Write a Python function to check if a number is prime.",
             "What is the difference between a list and a tuple in Python?",
@@ -105,8 +111,16 @@ def main() -> None:
                     if not msg.get("allowed", True)
                     else ("🐍 Python Code" if msg.get("intent") == "python_code" else "📘 Python Q&A")
                 )
-                st.caption(f"**{badge}** — {msg.get('guard_reason', '')}")
+                src_label = (
+                    " · PyGPT SLM"
+                    if msg.get("source") == "pygpt"
+                    else (" · Reference Grounded" if msg.get("source") == "reference_fallback" else "")
+                )
+                st.caption(f"**{badge}{src_label}** — {msg.get('guard_reason', '')}")
             st.markdown(msg["content"])
+            if msg.get("source") == "reference_fallback" and msg.get("raw_pygpt_response"):
+                with st.expander("View raw PyGPT output"):
+                    st.code(msg["raw_pygpt_response"], language="text")
             if msg.get("syntax_valid") is True:
                 st.success("AST Syntax Check: Valid Python syntax", icon="✅")
             elif msg.get("syntax_valid") is False:
@@ -133,6 +147,7 @@ def main() -> None:
             top_k=top_k,
             top_p=top_p,
             enforce_python_only=enforce_python_only,
+            grounding="fallback" if use_grounding else "none",
         )
         st.session_state["messages"].append(
             {
@@ -140,6 +155,8 @@ def main() -> None:
                 "content": res.response,
                 "allowed": res.allowed,
                 "intent": res.intent,
+                "source": res.source,
+                "raw_pygpt_response": res.raw_pygpt_response,
                 "guard_reason": res.guard_reason,
                 "syntax_valid": res.syntax_valid,
                 "syntax_error": res.syntax_error,

@@ -33,11 +33,15 @@ class PythonExample:
 
 _ADD_TWO_NUMBERS_PROMPTS = [
     "Write a Python function to add two numbers.",
+    "Generate a code for adding two numbers.",
+    "Generate code for adding two numbers.",
     "Generate the code for adding two numbers.",
+    "Write code for adding two numbers in Python.",
     "Write Python code to add two numbers and print the result.",
+    "Python program to add two numbers.",
     "How do I add two numbers in Python?",
     "Create a Python program that takes two numbers and returns their sum.",
-    "Implement a function add(a, b) in Python.",
+    "Implement a function add_numbers(a, b) in Python.",
 ]
 
 _CODE_CATALOG: list[tuple[list[str], list[str]]] = [
@@ -45,8 +49,7 @@ _CODE_CATALOG: list[tuple[list[str], list[str]]] = [
         _ADD_TWO_NUMBERS_PROMPTS,
         [
             "```python\ndef add_numbers(a: float, b: float) -> float:\n    return a + b\n\nprint(add_numbers(5, 3))\n```",
-            "```python\ndef add(x, y):\n    \"\"\"Return the sum of two numbers.\"\"\"\n    return x + y\n\nresult = add(10, 20)\nprint(result)\n```",
-            "```python\na = 12\nb = 8\ntotal = a + b\nprint(f\"Sum: {total}\")\n```",
+            "```python\ndef add_numbers(x, y):\n    \"\"\"Return the sum of two numbers.\"\"\"\n    return x + y\n\nresult = add_numbers(10, 20)\nprint(result)\n```",
         ],
     ),
     (
@@ -367,7 +370,9 @@ _QA_CATALOG: list[tuple[list[str], str]] = [
     (
         [
             "What is the difference between a list and a tuple in Python?",
+            "Difference between list and tuple in Python.",
             "Compare list vs tuple in Python.",
+            "How do lists and tuples differ in Python?",
             "When should I use a tuple instead of a list in Python?",
         ],
         "In Python, a `list` (`[1, 2, 3]`) is mutable—you can append, remove, or modify elements. A `tuple` (`(1, 2, 3)`) is immutable, uses less memory, and can serve as a dictionary key if all elements are hashable.",

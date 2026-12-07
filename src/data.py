@@ -165,7 +165,7 @@ def _expand_curated_with_templates(
     total_needed: int,
     seed: int = 42,
 ) -> list[PythonExample]:
-    """Deterministically build diverse variations if total_needed exceeds base catalog."""
+    """Deterministically build balanced, diverse Python code, Q&A, and refusal variations."""
     if len(base_examples) >= total_needed:
         return base_examples[:total_needed]
 
@@ -173,53 +173,102 @@ def _expand_curated_with_templates(
     expanded = list(base_examples)
     seen_prompts = {example_hash(e.prompt) for e in expanded}
 
-    # Generate diverse parameterized Python coding problems (math, lists, strings, dicts)
-    func_names = ["compute", "solve", "calc", "run_task", "process"]
-    templates = [
+    words = ["python", "coding", "hello", "radar", "level", "model", "data", "loop", "tuple", "flask"]
+    code_templates = [
         (
-            "Write a Python function to add {a} and {b} or any two numbers.",
-            "```python\ndef add_values(x: float = {a}, y: float = {b}) -> float:\n    return x + y\n\nprint(add_values())\n```",
+            "Write a Python function to add two numbers like {a} and {b}.",
+            "```python\ndef add_numbers(a: float, b: float) -> float:\n    return a + b\n\nprint(add_numbers({a}, {b}))\n```",
             "python_code",
         ),
         (
-            "Generate Python code to check if {a} is divisible by {b}.",
-            "```python\ndef is_divisible(num: int = {a}, divisor: int = {b}) -> bool:\n    return divisor != 0 and num % divisor == 0\n\nprint(is_divisible())\n```",
+            "Generate code to add {a} and {b} in Python.",
+            "```python\ndef add_numbers(a: float, b: float) -> float:\n    return a + b\n\nprint(add_numbers({a}, {b}))\n```",
             "python_code",
         ),
         (
-            "Write a Python function to calculate the area of a rectangle with width {a} and height {b}.",
-            "```python\ndef rectangle_area(width: float = {a}, height: float = {b}) -> float:\n    return width * height\n\nprint(rectangle_area())\n```",
+            "Write a Python function to subtract {b} from {a}.",
+            "```python\ndef subtract(a: float, b: float) -> float:\n    return a - b\n\nprint(subtract({a}, {b}))\n```",
             "python_code",
         ),
         (
-            "Generate a Python loop to print multiples of {b} up to {limit}.",
-            "```python\ndef multiples(step: int = {b}, limit: int = {limit}) -> list[int]:\n    return [i for i in range(step, limit + 1, step)]\n\nprint(multiples())\n```",
+            "Write a Python function to multiply {a} and {b}.",
+            "```python\ndef multiply(a: float, b: float) -> float:\n    return a * b\n\nprint(multiply({a}, {b}))\n```",
             "python_code",
         ),
         (
-            "Write a Python function to find the average of {a}, {b}, and {c}.",
-            "```python\ndef average_three(x: float = {a}, y: float = {b}, z: float = {c}) -> float:\n    return (x + y + z) / 3\n\nprint(average_three())\n```",
+            "Write a Python function to check if {a} is even or odd.",
+            "```python\ndef is_even(n: int) -> bool:\n    return n % 2 == 0\n\nprint(is_even({a}))\n```",
+            "python_code",
+        ),
+        (
+            "Write a Python function to check if {a} is divisible by {b}.",
+            "```python\ndef is_divisible(num: int, divisor: int) -> bool:\n    return divisor != 0 and num % divisor == 0\n\nprint(is_divisible({a}, {b}))\n```",
+            "python_code",
+        ),
+        (
+            "Write a Python function to reverse the string '{word}' or any string.",
+            "```python\ndef reverse_string(text: str) -> str:\n    return text[::-1]\n\nprint(reverse_string(\"{word}\"))\n```",
+            "python_code",
+        ),
+        (
+            "Write a Python function to compute factorial of {small_n}.",
+            "```python\ndef factorial(n: int) -> int:\n    result = 1\n    for i in range(2, n + 1):\n        result *= i\n    return result\n\nprint(factorial({small_n}))\n```",
+            "python_code",
+        ),
+        (
+            "Write a Python function to generate {small_n} Fibonacci numbers.",
+            "```python\ndef fibonacci(n: int) -> list[int]:\n    seq = []\n    a, b = 0, 1\n    for _ in range(n):\n        seq.append(a)\n        a, b = b, a + b\n    return seq\n\nprint(fibonacci({small_n}))\n```",
+            "python_code",
+        ),
+        (
+            "Write a Python function to check if {a} is prime.",
+            "```python\ndef is_prime(n: int) -> bool:\n    if n < 2:\n        return False\n    for i in range(2, int(n ** 0.5) + 1):\n        if n % i == 0:\n            return False\n    return True\n\nprint(is_prime({a}))\n```",
+            "python_code",
+        ),
+        (
+            "Write a Python function to find the largest number in [{a}, {b}, {c}].",
+            "```python\ndef find_max(nums: list[float]) -> float:\n    best = nums[0]\n    for val in nums[1:]:\n        if val > best:\n            best = val\n    return best\n\nprint(find_max([{a}, {b}, {c}]))\n```",
             "python_code",
         ),
     ]
     qa_templates = [
         (
-            "In Python, what is the output type of `{a} / {b}` compared to `{a} // {b}`?",
-            "In Python 3, `{a} / {b}` performs true float division (returning a `float`), whereas `{a} // {b}` performs floor division (returning an `int` when both operands are integers).",
+            "What is the difference between a list and a tuple in Python? (topic {idx})",
+            "In Python, a `list` (`[1, 2, 3]`) is mutable—you can append, remove, or modify elements. A `tuple` (`(1, 2, 3)`) is immutable, uses less memory, and can serve as a dictionary key if all elements are hashable.",
             "python_qa",
         ),
         (
-            "How does `range({b}, {limit})` behave in Python?",
-            "`range({b}, {limit})` produces integers starting at `{b}` up to `{limit} - 1` lazily without allocating a full list in memory.",
+            "What is a dictionary in Python and how does lookup work? (topic {idx})",
+            "A Python `dict` stores key-value pairs with average O(1) lookup time. Keys must be hashable such as `str`, `int`, or `tuple`.",
             "python_qa",
         ),
         (
-            "What does `{a} % {b}` calculate in Python?",
-            "The modulo operator `%` in Python returns the remainder after dividing `{a}` by `{b}`, which is useful for even/odd and divisibility checks.",
+            "What is the difference between == and is in Python? (topic {idx})",
+            "In Python, `==` checks value equality, while `is` checks object identity in memory. Use `is` for `None`, e.g., `if x is None:`.",
             "python_qa",
         ),
         (
-            "What is the time complexity of checking `x in s` when `s` is a Python `set` vs a `list` of size {limit}?",
+            "How does a Python decorator work? (topic {idx})",
+            "A decorator in Python is a callable that wraps another function to extend or modify its behavior without altering its source code, applied with `@decorator_name`.",
+            "python_qa",
+        ),
+        (
+            "What is a generator and what does yield do in Python? (topic {idx})",
+            "A Python generator uses `yield` instead of `return` to produce values lazily one at a time while preserving state between calls.",
+            "python_qa",
+        ),
+        (
+            "In Python, what is the difference between `{a} / {b}` and `{a} // {b}`?",
+            "In Python 3, `{a} / {b}` performs true float division (returning a `float`), whereas `{a} // {b}` performs floor division.",
+            "python_qa",
+        ),
+        (
+            "What is the difference between append() and extend() in Python lists? (topic {idx})",
+            "`list.append(x)` adds `x` as a single item at the end, whereas `list.extend(iterable)` adds each element from `iterable` individually.",
+            "python_qa",
+        ),
+        (
+            "What is the time complexity of `x in s` for a Python `set` vs a `list` of {limit} items?",
             "In Python, `x in s` on a `set` is average O(1) via hashing, whereas on a `list` of {limit} items it is O(n) linear scan.",
             "python_qa",
         ),
@@ -238,32 +287,35 @@ def _expand_curated_with_templates(
     other_tasks = ["add two numbers", "sort a list", "reverse a string", "build a web page"]
 
     idx = 0
-    while len(expanded) < total_needed and idx < total_needed * 10:
+    while len(expanded) < total_needed and idx < total_needed * 12:
         idx += 1
         a = rng.randint(2, 150)
         b = rng.randint(2, 50)
         c = rng.randint(2, 100)
+        small_n = rng.randint(3, 10)
         limit = b * rng.randint(3, 10)
-        if idx % 8 == 0:
-            subj = refusal_subjects[idx % len(refusal_subjects)]
-            prompt = f"Write a short story about {subj} ({idx})."
+        word = words[idx % len(words)]
+
+        # Balanced mix: ~55% python_code, ~35% python_qa, ~10% refusal
+        bucket = idx % 20
+        if bucket in (0, 10):
+            if idx % 2 == 0:
+                subj = refusal_subjects[idx % len(refusal_subjects)]
+                prompt = f"Write a short story about {subj} ({idx})."
+            else:
+                lang = other_langs[idx % len(other_langs)]
+                task = other_tasks[(idx // len(other_langs)) % len(other_tasks)]
+                prompt = f"Write a {lang} program to {task} (example {idx})."
             resp = REFUSAL_MESSAGE
             cat = "refusal"
-        elif idx % 9 == 0:
-            lang = other_langs[idx % len(other_langs)]
-            task = other_tasks[(idx // len(other_langs)) % len(other_tasks)]
-            prompt = f"Write a {lang} program to {task} (example {idx})."
-            resp = REFUSAL_MESSAGE
-            cat = "refusal"
-        elif idx % 3 == 0:
+        elif bucket in (1, 3, 5, 7, 11, 13, 15):
             tmpl_p, tmpl_r, cat = qa_templates[idx % len(qa_templates)]
-            prompt = tmpl_p.format(a=a, b=b, c=c, limit=limit)
-            resp = tmpl_r.format(a=a, b=b, c=c, limit=limit)
+            prompt = tmpl_p.format(a=a, b=b, c=c, limit=limit, idx=idx)
+            resp = tmpl_r.format(a=a, b=b, c=c, limit=limit, idx=idx)
         else:
-            tmpl_p, tmpl_r, cat = templates[idx % len(templates)]
-            _ = func_names[idx % len(func_names)]
-            prompt = tmpl_p.format(a=a, b=b, c=c, limit=limit)
-            resp = tmpl_r.format(a=a, b=b, c=c, limit=limit)
+            tmpl_p, tmpl_r, cat = code_templates[idx % len(code_templates)]
+            prompt = tmpl_p.format(a=a, b=b, c=c, small_n=small_n, limit=limit, word=word)
+            resp = tmpl_r.format(a=a, b=b, c=c, small_n=small_n, limit=limit, word=word)
 
         digest = example_hash(prompt)
         if digest not in seen_prompts:

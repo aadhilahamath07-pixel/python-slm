@@ -76,3 +76,44 @@ def test_validate_python_syntax_and_safe_runner() -> None:
     unsafe = run_python_snippet("import os\nprint(os.listdir('.'))")
     assert unsafe["ok"] is False
     assert "Blocked unsafe module import" in str(unsafe["stderr"])
+
+
+def test_retriever_and_reliability_check() -> None:
+    from src.retriever import PythonCorpusRetriever, is_slm_output_reliable
+
+    retriever = PythonCorpusRetriever()
+    m1 = retriever.search("generate a code for adding two numbers", preferred_category="python_code")
+    assert m1 is not None
+    assert "add" in m1.response.lower()
+
+    m2 = retriever.search(
+        "What is the difference between a list and a tuple in Python?",
+        preferred_category="python_qa",
+    )
+    assert m2 is not None
+    assert "tuple" in m2.response.lower() and "list" in m2.response.lower()
+
+    assert (
+        is_slm_output_reliable(
+            "Write a Python function to add two numbers.",
+            "```python\ndef add_numbers(a, b):\n    return a + b\n```",
+            "python_code",
+        )
+        is True
+    )
+    assert (
+        is_slm_output_reliable(
+            "generate a code for adding two numbers",
+            "In Python, `sum()` returns a new list",
+            "python_code",
+        )
+        is False
+    )
+    assert (
+        is_slm_output_reliable(
+            "What is the difference between a list and a tuple in Python?",
+            "`list.append(x, 2))",
+            "python_qa",
+        )
+        is False
+    )

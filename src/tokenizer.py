@@ -324,13 +324,16 @@ def _encode_records_to_memmap(
     tokenizer: BaseTokenizer,
     bin_path: Path,
     mask_path: Path,
+    offsets_path: Path,
 ) -> dict[str, int]:
-    """Encode prompt/response records into uint16 token & response-loss mask .bin files."""
+    """Encode prompt/response records into uint16 token, mask, and example-offset arrays."""
     token_ids: list[int] = []
     loss_mask: list[int] = []
+    offsets: list[tuple[int, int]] = []
     resp_marker = f"\n{RESPONSE_TOKEN}\n"
 
     for row in records:
+        start = len(token_ids)
         if "prompt" in row and "response" in row:
             prefix = f"<bos>{PROMPT_TOKEN}\n{row['prompt'].strip()}{resp_marker}"
             suffix = f"{row['response'].strip()}<eos>"
@@ -344,10 +347,12 @@ def _encode_records_to_memmap(
             ids = tokenizer.encode(row["text"])
             token_ids.extend(ids)
             loss_mask.extend([1] * len(ids))
+        offsets.append((start, len(token_ids) - start))
 
     bin_path.parent.mkdir(parents=True, exist_ok=True)
     arr = np.array(token_ids, dtype=np.uint16)
     mask_arr = np.array(loss_mask, dtype=np.uint8)
+    offsets_arr = np.array(offsets, dtype=np.int64)
 
     mm = np.memmap(bin_path, dtype=np.uint16, mode="w+", shape=arr.shape)
     mm[:] = arr
@@ -358,6 +363,8 @@ def _encode_records_to_memmap(
     mm_mask[:] = mask_arr
     mm_mask.flush()
     del mm_mask
+
+    np.save(offsets_path, offsets_arr)
 
     return {
         "num_examples": len(records),
@@ -379,6 +386,9 @@ def prepare_tokenized_data(cfg: ProjectConfig, force: bool = False) -> dict[str,
         and (tok_dir / "train.bin").exists()
         and (tok_dir / "val.bin").exists()
         and (tok_dir / "test.bin").exists()
+        and (tok_dir / "train_offsets.npy").exists()
+        and (tok_dir / "val_offsets.npy").exists()
+        and (tok_dir / "test_offsets.npy").exists()
     ):
         stats = json.loads(stats_path.read_text(encoding="utf-8"))
         cfg.model.vocab_size = int(stats["vocab_size"])
@@ -393,13 +403,25 @@ def prepare_tokenized_data(cfg: ProjectConfig, force: bool = False) -> dict[str,
     cfg.model.vocab_size = tokenizer.vocab_size
 
     train_stats = _encode_records_to_memmap(
-        train_records, tokenizer, tok_dir / "train.bin", tok_dir / "train_mask.bin"
+        train_records,
+        tokenizer,
+        tok_dir / "train.bin",
+        tok_dir / "train_mask.bin",
+        tok_dir / "train_offsets.npy",
     )
     val_stats = _encode_records_to_memmap(
-        val_records, tokenizer, tok_dir / "val.bin", tok_dir / "val_mask.bin"
+        val_records,
+        tokenizer,
+        tok_dir / "val.bin",
+        tok_dir / "val_mask.bin",
+        tok_dir / "val_offsets.npy",
     )
     test_stats = _encode_records_to_memmap(
-        test_records, tokenizer, tok_dir / "test.bin", tok_dir / "test_mask.bin"
+        test_records,
+        tokenizer,
+        tok_dir / "test.bin",
+        tok_dir / "test_mask.bin",
+        tok_dir / "test_offsets.npy",
     )
 
     stats = {

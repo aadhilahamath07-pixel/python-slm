@@ -177,6 +177,11 @@ def evaluate_checkpoint(checkpoint_path: Path) -> dict[str, Any]:
 
     train_tokens = np.memmap(tok_dir / "train.bin", dtype=np.uint16, mode="r")
     test_tokens = np.memmap(tok_dir / "test.bin", dtype=np.uint16, mode="r")
+    test_offsets = (
+        np.load(tok_dir / "test_offsets.npy")
+        if (tok_dir / "test_offsets.npy").exists()
+        else None
+    )
     test_masks = (
         np.memmap(tok_dir / "test_mask.bin", dtype=np.uint8, mode="r")
         if cfg.train.mask_prompt_loss and (tok_dir / "test_mask.bin").exists()
@@ -191,6 +196,8 @@ def evaluate_checkpoint(checkpoint_path: Path) -> dict[str, Any]:
         batch_size=cfg.train.batch_size,
         block_size=cfg.model.block_size,
         eval_batches=min(20, max(4, len(test_tokens) // (cfg.model.block_size * cfg.train.batch_size))),
+        offsets=test_offsets,
+        pad_id=generator.tokenizer.pad_id,
     )
     pygpt_unmasked_ppl = math.exp(min(20.0, pygpt_unmasked_loss))
 
@@ -202,6 +209,8 @@ def evaluate_checkpoint(checkpoint_path: Path) -> dict[str, Any]:
             batch_size=cfg.train.batch_size,
             block_size=cfg.model.block_size,
             eval_batches=min(20, max(4, len(test_tokens) // (cfg.model.block_size * cfg.train.batch_size))),
+            offsets=test_offsets,
+            pad_id=generator.tokenizer.pad_id,
         )
         if test_masks is not None
         else pygpt_unmasked_loss
@@ -216,7 +225,9 @@ def evaluate_checkpoint(checkpoint_path: Path) -> dict[str, Any]:
     code_samples: list[dict[str, Any]] = []
     valid_count = 0
     for prompt in CODE_BENCHMARK_PROMPTS:
-        res = generator.generate_response(prompt, temperature=0.1, seed=42)
+        res = generator.generate_response(
+            prompt, temperature=0.1, grounding="none", seed=42
+        )
         if res.syntax_valid:
             valid_count += 1
         code_samples.append(
