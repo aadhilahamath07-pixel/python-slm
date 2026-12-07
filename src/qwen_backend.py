@@ -30,15 +30,21 @@ AVAILABLE_PRETRAINED_MODELS: list[str] = [
     "Qwen/Qwen2.5-Coder-0.5B-Instruct",
 ]
 
-PYTHON_ONLY_SYSTEM_PROMPT = (
-    "You are PySLM, a strict Python-only programming assistant.\n"
-    "Rules:\n"
-    "1. You ONLY generate Python 3 code and answer Python programming questions.\n"
-    "2. Never write stories, poems, essays, jokes, general trivia, or code in other "
-    "programming languages (such as Java, C++, JavaScript, HTML, CSS, Rust, or Go).\n"
-    "3. Put runnable Python code inside ```python ... ``` blocks and keep explanations concise.\n"
-    "4. If a prompt is unrelated to Python programming, refuse politely and state that you only handle Python."
+PYTHON_QA_SYSTEM_PROMPT = (
+    "You are PySLM, a helpful Python programming tutor. "
+    "Answer the user's question directly in clear English specifically for Python 3, "
+    "giving short Python examples where helpful. "
+    "Only answer Python programming questions; refuse stories or non-Python topics."
 )
+
+PYTHON_CODE_SYSTEM_PROMPT = (
+    "You are PySLM, a Python 3 coding assistant. "
+    "Write clean, runnable Python 3 code inside a ```python ... ``` block that solves "
+    "the user's exact request, followed by a short explanation. "
+    "Only write Python code; refuse stories or other programming languages."
+)
+
+PYTHON_ONLY_SYSTEM_PROMPT = PYTHON_QA_SYSTEM_PROMPT
 
 
 @dataclass
@@ -111,9 +117,15 @@ class QwenPythonGenerator:
         self,
         prompt: str,
         history: Optional[list[dict[str, str]]] = None,
+        intent: IntentType = "python_qa",
     ) -> list[dict[str, str]]:
+        sys_prompt = (
+            PYTHON_CODE_SYSTEM_PROMPT
+            if intent == "python_code"
+            else PYTHON_QA_SYSTEM_PROMPT
+        )
         messages: list[dict[str, str]] = [
-            {"role": "system", "content": PYTHON_ONLY_SYSTEM_PROMPT}
+            {"role": "system", "content": sys_prompt}
         ]
         if history:
             # Keep last 4 turns to preserve context without blowing CPU latency
@@ -139,7 +151,7 @@ class QwenPythonGenerator:
     ) -> QwenGenerationResult:
         """Generate a Python-only response using Qwen2.5-Coder guarded by src.guard."""
         t0 = time.perf_counter()
-        guard: GuardResult = evaluate_prompt(prompt)
+        guard: GuardResult = evaluate_prompt(prompt, history=history)
         if enforce_python_only and not guard.allowed:
             return QwenGenerationResult(
                 prompt=prompt,
@@ -156,7 +168,7 @@ class QwenPythonGenerator:
         if seed is not None:
             torch.manual_seed(seed)
 
-        messages = self._build_messages(prompt, history=history)
+        messages = self._build_messages(prompt, history=history, intent=guard.intent)
         chat_text = self._tokenizer.apply_chat_template(
             messages,
             tokenize=False,

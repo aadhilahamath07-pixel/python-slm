@@ -221,6 +221,7 @@ def main() -> None:
                 top_p=top_p,
                 enforce_python_only=enforce_python_only,
                 grounding="fallback" if use_grounding else "none",
+                history=history_turns,
             )
 
         st.session_state["messages"].append(

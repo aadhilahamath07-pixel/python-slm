@@ -23,6 +23,8 @@ def test_guard_accepts_python_code_and_qa() -> None:
 
     qa_prompts = [
         "What is the difference between a list and a tuple in Python?",
+        "what is data types",
+        "Explain loops and operators",
         "Explain decorators in Python.",
         "How do I fix a KeyError in Python?",
         "What does if __name__ == '__main__': do?",
@@ -31,6 +33,13 @@ def test_guard_accepts_python_code_and_qa() -> None:
         res = evaluate_prompt(prompt)
         assert res.allowed is True, f"Expected allowed for: {prompt}"
         assert res.intent == "python_qa"
+
+    # Follow-up in context of an active Python conversation
+    followup = evaluate_prompt(
+        "give an example",
+        history=[{"role": "user", "content": "what is data types"}],
+    )
+    assert followup.allowed is True
 
 
 def test_guard_rejects_stories_other_languages_and_off_topic() -> None:

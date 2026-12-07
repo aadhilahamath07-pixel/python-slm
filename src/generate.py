@@ -109,10 +109,11 @@ class PySLMGenerator:
         repetition_penalty: Optional[float] = None,
         enforce_python_only: Optional[bool] = None,
         grounding: Literal["none", "fallback"] = "fallback",
+        history: Optional[list[dict[str, str]]] = None,
         seed: Optional[int] = None,
     ) -> GenerationResult:
         """Generate a Python code/Q&A response or refuse non-Python requests."""
-        guard: GuardResult = evaluate_prompt(prompt)
+        guard: GuardResult = evaluate_prompt(prompt, history=history)
         strict_guard = (
             self.cfg.generation.enforce_python_only
             if enforce_python_only is None

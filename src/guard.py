@@ -63,23 +63,45 @@ _EXPLICIT_PYTHON_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Generic programming/coding terms treated as Python when no other language is requested
+# Generic programming/coding/CS concepts treated as Python when no other language is requested
 _CODING_INTENT_RE = re.compile(
     r"\b("
-    r"code|program|script|function|method|class|object|module|package|library|"
-    r"variable|variables|constant|loop|loops|for\s+loop|while\s+loop|if\s+else|"
-    r"conditional|recursion|recursive|algorithm|data\s+structure|array|list|"
-    r"stack|queue|linked\s+list|binary\s+tree|graph|hash\s*map|set|string|"
-    r"integer|float|boolean|regex|regular\s+expression|file\s+handling|read\s+file|"
-    r"write\s+file|exception|exceptions|error\s+handling|inheritance|polymorphism|"
-    r"encapsulation|abstraction|oop|object\s+oriented|sorting|sort|binary\s+search|"
-    r"linear\s+search|bubble\s+sort|merge\s+sort|quick\s+sort|factorial|fibonacci|"
-    r"palindrome|prime|even|odd|gcd|lcm|armstrong|anagram|sum|average|mean|"
-    r"median|add\s+two\s+numbers|multiply|divide|subtract|swap|reverse|count|"
-    r"duplicate|duplicates|merge|flatten|matrix|transpose|csv|api|http|debug|"
-    r"syntax|compile|interpreter|compile|runtime|time\s+complexity|big\s*o|"
-    r"write\s+a\s+function|generate\s+(?:the\s+)?code|create\s+a\s+program|"
-    r"implement|snippet"
+    r"code|coding|program|programming|script|function|functions|method|methods|"
+    r"class|classes|object|objects|module|modules|package|packages|library|libraries|"
+    r"framework|variable|variables|constant|constants|identifier|identifiers|"
+    r"data\s*types?|datatypes?|primitive\s+types?|type\s+casting|type\s+conversion|"
+    r"operator|operators|keyword|keywords|expression|expressions|statement|statements|"
+    r"indentation|comment|comments|docstring|docstrings|scope|namespace|closure|"
+    r"iterable|iterables|iterator|iterators|mutability|mutable|immutable|"
+    r"garbage\s+collection|memory\s+management|loop|loops|for\s+loop|while\s+loop|"
+    r"if\s+else|elif|conditional|conditionals|control\s+flow|recursion|recursive|"
+    r"algorithm|algorithms|data\s+structure|data\s+structures|array|arrays|"
+    r"list|lists|tuple|tuples|dict|dicts|dictionary|dictionaries|set|sets|"
+    r"stack|queue|linked\s+list|binary\s+tree|graph|hash\s*map|string|strings|"
+    r"int|integer|integers|float|floats|bool|boolean|booleans|none|nonetype|"
+    r"regex|regular\s+expression|file\s+handling|read\s+file|write\s+file|"
+    r"exception|exceptions|error\s+handling|inheritance|polymorphism|"
+    r"encapsulation|abstraction|constructor|destructor|overloading|overriding|"
+    r"oop|object\s+oriented|sorting|sort|binary\s+search|linear\s+search|"
+    r"bubble\s+sort|merge\s+sort|quick\s+sort|factorial|fibonacci|palindrome|"
+    r"prime|even|odd|gcd|lcm|armstrong|anagram|sum|average|mean|median|"
+    r"add\s+two\s+numbers|multiply|divide|subtract|swap|reverse|count|"
+    r"duplicate|duplicates|merge|flatten|matrix|transpose|csv|json|api|http|"
+    r"debug|debugging|bug|syntax|semantics|compile|compiler|interpreter|"
+    r"runtime|time\s+complexity|space\s+complexity|big\s*o|threading|concurrency|"
+    r"multiprocessing|async|await|unit\s*test|testing|print|input|output|return|"
+    r"write\s+a\s+function|generate\s+(?:a\s+|the\s+)?code|create\s+a\s+program|"
+    r"implement|snippet|slicing|indexing"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Follow-up cues valid when continuing an existing Python conversation
+_FOLLOWUP_RE = re.compile(
+    r"\b("
+    r"example|examples|explain\s+more|more\s+detail|elaborate|clarify|why|how|"
+    r"show\s+me|what\s+about|and\s+for|another\s+way|optimize|improve|simplify|"
+    r"add\s+comments|add\s+type|test\s+it|run\s+it|fix\s+it|shorten|convert\s+it"
     r")\b",
     re.IGNORECASE,
 )
@@ -163,15 +185,19 @@ def _looks_like_python_code(text: str) -> bool:
         return True  # Still clearly Python syntax (e.g. user asking to debug broken Python)
 
 
-def evaluate_prompt(prompt: str) -> GuardResult:
+def evaluate_prompt(
+    prompt: str,
+    history: Optional[list[dict[str, str]]] = None,
+) -> GuardResult:
     """Classify a user prompt as python_code, python_qa, or off_topic.
 
     Strict Python-only policy:
     - Rejects story generation, creative writing, general trivia, and snake questions.
     - Rejects requests to write/explain code in other languages unless comparing with
       or converting to Python.
-    - Allows explicit Python questions/code tasks and generic programming prompts
-      (e.g. 'generate the code for adding two numbers') since PySLM targets Python.
+    - Allows explicit Python questions/code tasks, general programming/CS concepts
+      (e.g. 'what is data types', 'generate a code for adding two numbers') framed in
+      Python, and contextual follow-ups when continuing a Python conversation.
     """
     if not isinstance(prompt, str) or not prompt.strip():
         return GuardResult(
@@ -188,6 +214,10 @@ def evaluate_prompt(prompt: str) -> GuardResult:
     has_other_lang = bool(_OTHER_LANG_RE.search(cleaned))
     has_coding_intent = bool(_CODING_INTENT_RE.search(cleaned))
     has_python_code = _looks_like_python_code(cleaned)
+    has_python_history = bool(
+        history and any(turn.get("role") == "user" for turn in history)
+    )
+    is_contextual_followup = has_python_history and bool(_FOLLOWUP_RE.search(cleaned))
 
     # 1. Reject snake-related queries ("tell me about the python snake")
     if has_snake_context and not has_coding_intent and not has_python_code:
@@ -200,7 +230,6 @@ def evaluate_prompt(prompt: str) -> GuardResult:
 
     # 2. Reject story generation / creative writing / general non-programming topics
     if has_creative_or_general and not has_python_code:
-        # Only allow if it clearly asks to write Python code (e.g., "write a python program to count words in a story")
         is_python_programming_task = has_explicit_python and bool(
             re.search(r"\b(program|function|code|script|debug|error|syntax|implement)\b", cleaned, re.IGNORECASE)
         )
@@ -226,7 +255,6 @@ def evaluate_prompt(prompt: str) -> GuardResult:
         )
 
     if has_other_lang and has_explicit_python:
-        # Allow comparisons or conversions involving Python ("difference between Python and Java", "convert C++ to Python")
         allows_comparison_or_conversion = bool(
             re.search(
                 r"\b(vs|versus|compare|comparison|difference|convert|translate|port|equivalent|in\s+python|to\s+python)\b",
@@ -242,8 +270,13 @@ def evaluate_prompt(prompt: str) -> GuardResult:
                 refusal_message=REFUSAL_MESSAGE,
             )
 
-    # 4. Require at least one Python or coding signal
-    if not (has_explicit_python or has_coding_intent or has_python_code):
+    # 4. Require at least one Python, programming, or contextual follow-up signal
+    if not (
+        has_explicit_python
+        or has_coding_intent
+        or has_python_code
+        or is_contextual_followup
+    ):
         return GuardResult(
             allowed=False,
             intent="off_topic",
@@ -255,9 +288,19 @@ def evaluate_prompt(prompt: str) -> GuardResult:
     has_code_gen = bool(_CODE_GEN_RE.search(cleaned))
     has_qa = bool(_QA_RE.search(cleaned))
 
-    if has_code_gen and not (has_qa and not re.search(r"\b(code|program|function|script|implement|write)\b", cleaned, re.IGNORECASE)):
-        # "how to write a python function to add two numbers" -> code generation
-        if re.search(r"\b(what\s+is|what\s+are|explain|difference\s+between|why\s+does)\b", cleaned, re.IGNORECASE):
+    if has_code_gen and not (
+        has_qa
+        and not re.search(
+            r"\b(code|program|function|script|implement|write)\b",
+            cleaned,
+            re.IGNORECASE,
+        )
+    ):
+        if re.search(
+            r"\b(what\s+is|what\s+are|explain|difference\s+between|why\s+does)\b",
+            cleaned,
+            re.IGNORECASE,
+        ):
             intent: IntentType = "python_qa"
         else:
             intent = "python_code"
@@ -266,7 +309,7 @@ def evaluate_prompt(prompt: str) -> GuardResult:
     elif has_python_code:
         intent = "python_code"
     else:
-        intent = "python_code" if has_coding_intent and not has_explicit_python else "python_qa"
+        intent = "python_qa"
 
     return GuardResult(
         allowed=True,
